@@ -1,4 +1,4 @@
-import { FileNode, CommandResult, WorkspaceInfo } from "../types";
+import { FileNode, CommandResult, WorkspaceInfo, TiagaHarnessInfo } from "../types";
 
 // Check if running in real Tauri environment
 const isTauri = typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
@@ -37,7 +37,7 @@ function fallbackInvoke<T>(cmd: string, args: Record<string, any>): Promise<T> {
         { name: "README.md", path: "/workspace/README.md", is_dir: false, size: 1200, extension: "md" }
       ] as unknown as T);
     case "fs_read_file":
-      if (args.path.endsWith("main.py")) {
+      if (args.path?.endsWith("main.py")) {
         return Promise.resolve(`from fastapi import FastAPI, Depends\nfrom .auth import get_current_user\n\napp = FastAPI(title="Blockhost Microservice")\n\n@app.get("/health")\ndef health_check():\n    return {"status": "ok", "cloud": "blockhost"}\n\n@app.get("/api/user")\ndef user_profile(user = Depends(get_current_user)):\n    return {"user": user}\n` as unknown as T);
       }
       return Promise.resolve(`# File: ${args.path}\n\nprint("Hello from Blockhost!")\n` as unknown as T);
@@ -51,6 +51,20 @@ function fallbackInvoke<T>(cmd: string, args: Record<string, any>): Promise<T> {
         git_branch: "main",
         has_docker: true,
         has_bh_config: true
+      } as unknown as T);
+    case "get_tiaga_harness_info":
+      return Promise.resolve({
+        binary_path: "/home/seems/Tiaga/.venv/bin/bh",
+        is_available: true,
+        version: "1.0.0",
+        authenticated_user: "Seemsyt"
+      } as unknown as T);
+    case "run_tiaga_agent":
+      return Promise.resolve({
+        success: true,
+        stdout: `[Tiaga Agent Harness]\nPlanning turn for prompt: "${args.prompt}"\n• Inspected files\n• Applied code patches\n[✓] Finished turn successfully.\n`,
+        stderr: "",
+        exit_code: 0
       } as unknown as T);
     case "exec_command":
       return Promise.resolve({
@@ -98,6 +112,12 @@ export const tauriService = {
 
   runBhCommand: (command: string, args: string[], cwd?: string): Promise<CommandResult> =>
     invokeTauri("run_bh_command", { command, args, cwd }),
+
+  runTiagaAgent: (prompt: string, cwd?: string): Promise<CommandResult> =>
+    invokeTauri("run_tiaga_agent", { prompt, cwd }),
+
+  getTiagaHarnessInfo: (): Promise<TiagaHarnessInfo> =>
+    invokeTauri("get_tiaga_harness_info"),
 
   getWorkspaceInfo: (path: string): Promise<WorkspaceInfo> =>
     invokeTauri("get_workspace_info", { path }),

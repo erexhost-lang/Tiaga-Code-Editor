@@ -23,6 +23,13 @@ export interface WorkspaceInfo {
   has_bh_config: boolean;
 }
 
+export interface TiagaHarnessInfo {
+  binary_path: string;
+  is_available: boolean;
+  version: string;
+  authenticated_user: string;
+}
+
 export interface EditorTab {
   id: string;
   name: string;
@@ -33,11 +40,26 @@ export interface EditorTab {
   language: string;
 }
 
+export interface TerminalEntry {
+  command: string;
+  output: string;
+  isError?: boolean;
+  timestamp: string;
+}
+
+export interface TerminalSession {
+  id: string;
+  name: string;
+  type: "bash" | "agent" | "cloud" | "test";
+  history: TerminalEntry[];
+}
+
 export interface ChatMessage {
   id: string;
   sender: "user" | "agent" | "system";
   content: string;
   timestamp: string;
+  isHarnessOutput?: boolean;
   codeSnippet?: {
     language: string;
     code: string;

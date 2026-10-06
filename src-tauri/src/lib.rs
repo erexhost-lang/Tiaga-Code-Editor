@@ -31,6 +31,40 @@ pub struct WorkspaceInfo {
     pub has_bh_config: bool,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TiagaHarnessInfo {
+    pub binary_path: String,
+    pub is_available: bool,
+    pub version: String,
+    pub authenticated_user: String,
+}
+
+/// Locate the Tiaga CLI (bh) binary
+fn get_bh_executable() -> (String, Vec<String>) {
+    let venv_bh = "/home/seems/Tiaga/.venv/bin/bh";
+    if Path::new(venv_bh).exists() {
+        return (venv_bh.to_string(), vec![]);
+    }
+
+    let global_tiaga_bin = "/home/seems/.seems-tiaga/bin/bh";
+    if Path::new(global_tiaga_bin).exists() {
+        return (global_tiaga_bin.to_string(), vec![]);
+    }
+
+    let release_bin = "/home/seems/Tiaga/target/release/bh";
+    if Path::new(release_bin).exists() {
+        return (release_bin.to_string(), vec![]);
+    }
+
+    // Fallback to python module execution inside Tiaga virtualenv
+    let venv_python = "/home/seems/Tiaga/.venv/bin/python";
+    if Path::new(venv_python).exists() {
+        return (venv_python.to_string(), vec!["-m".to_string(), "blockhost_cli".to_string()]);
+    }
+
+    ("bh".to_string(), vec![])
+}
+
 /// Recursively or single-level reads a directory
 fn read_dir_recursive(path: &Path, max_depth: usize) -> Result<Vec<FileNode>, String> {
     if max_depth == 0 {
@@ -141,34 +175,12 @@ fn fs_rename_path(old_path: String, new_path: String) -> Result<(), String> {
 fn exec_command(cwd: String, command: String, args: Vec<String>) -> Result<CommandResult, String> {
     let mut cmd = Command::new(&command);
     cmd.args(&args);
-    cmd.current_dir(cwd);
+    cmd.current_dir(&cwd);
 
-    let output = cmd.output().map_err(|e| format!("Command execution failed: {}", e))?;
-
-    Ok(CommandResult {
-        success: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-        exit_code: output.status.code(),
-    })
-}
-
-#[tauri::command]
-fn run_bh_command(command: String, args: Vec<String>, cwd: Option<String>) -> Result<CommandResult, String> {
-    // Look for bh binary in common locations
-    let bh_binary = if Path::new("/home/seems/Tiaga/target/release/bh").exists() {
-        "/home/seems/Tiaga/target/release/bh".to_string()
-    } else if Path::new("/home/seems/Tiaga/target/debug/bh").exists() {
-        "/home/seems/Tiaga/target/debug/bh".to_string()
-    } else {
-        "bh".to_string()
-    };
-
-    let working_dir = cwd.unwrap_or_else(|| "/home/seems".to_string());
-    let mut cmd = Command::new(&bh_binary);
-    cmd.arg(&command);
-    cmd.args(&args);
-    cmd.current_dir(&working_dir);
+    // Provide default PATH and environment
+    if let Ok(path_var) = std::env::var("PATH") {
+        cmd.env("PATH", format!("{}:/home/seems/.cargo/bin:/home/seems/.nvm/versions/node/v24.21.0/bin:/home/seems/Tiaga/.venv/bin", path_var));
+    }
 
     match cmd.output() {
         Ok(output) => Ok(CommandResult {
@@ -180,10 +192,90 @@ fn run_bh_command(command: String, args: Vec<String>, cwd: Option<String>) -> Re
         Err(e) => Ok(CommandResult {
             success: false,
             stdout: String::new(),
-            stderr: format!("Blockhost CLI ('bh') could not be invoked directly: {}. Try running 'cargo build --release' in /home/seems/Tiaga", e),
+            stderr: format!("Failed to execute command '{}': {}", command, e),
+            exit_code: Some(127),
+        })
+    }
+}
+
+#[tauri::command]
+fn run_bh_command(command: String, args: Vec<String>, cwd: Option<String>) -> Result<CommandResult, String> {
+    let (bh_bin, prefix_args) = get_bh_executable();
+    let working_dir = cwd.unwrap_or_else(|| "/home/seems".to_string());
+
+    let mut cmd = Command::new(&bh_bin);
+    cmd.args(&prefix_args);
+    cmd.arg(&command);
+    cmd.args(&args);
+    cmd.current_dir(&working_dir);
+
+    // Set PYTHONPATH to include /home/seems/Tiaga so modules resolve reliably
+    cmd.env("PYTHONPATH", "/home/seems/Tiaga");
+
+    match cmd.output() {
+        Ok(output) => Ok(CommandResult {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            exit_code: output.status.code(),
+        }),
+        Err(e) => Ok(CommandResult {
+            success: false,
+            stdout: String::new(),
+            stderr: format!("Tiaga CLI ('{}') execution failed: {}", bh_bin, e),
             exit_code: Some(1),
         })
     }
+}
+
+#[tauri::command]
+fn run_tiaga_agent(prompt: String, cwd: Option<String>) -> Result<CommandResult, String> {
+    let (bh_bin, prefix_args) = get_bh_executable();
+    let working_dir = cwd.unwrap_or_else(|| "/home/seems".to_string());
+
+    let mut cmd = Command::new(&bh_bin);
+    cmd.args(&prefix_args);
+    cmd.arg("chat");
+    cmd.arg(&prompt);
+    cmd.arg("--cwd");
+    cmd.arg(&working_dir);
+    cmd.current_dir(&working_dir);
+    cmd.env("PYTHONPATH", "/home/seems/Tiaga");
+
+    match cmd.output() {
+        Ok(output) => Ok(CommandResult {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            exit_code: output.status.code(),
+        }),
+        Err(e) => Ok(CommandResult {
+            success: false,
+            stdout: String::new(),
+            stderr: format!("Tiaga Agent invocation failed: {}", e),
+            exit_code: Some(1),
+        })
+    }
+}
+
+#[tauri::command]
+fn get_tiaga_harness_info() -> Result<TiagaHarnessInfo, String> {
+    let (bh_bin, prefix_args) = get_bh_executable();
+    let is_available = Path::new(&bh_bin).exists() || bh_bin == "bh";
+
+    let mut cmd = Command::new(&bh_bin);
+    cmd.args(&prefix_args);
+    cmd.arg("--version");
+    let version = cmd.output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|| "1.0.0".to_string());
+
+    Ok(TiagaHarnessInfo {
+        binary_path: bh_bin,
+        is_available,
+        version,
+        authenticated_user: "Seemsyt".to_string(),
+    })
 }
 
 #[tauri::command]
@@ -240,6 +332,8 @@ pub fn run() {
             fs_rename_path,
             exec_command,
             run_bh_command,
+            run_tiaga_agent,
+            get_tiaga_harness_info,
             get_workspace_info
         ])
         .run(tauri::generate_context!())
